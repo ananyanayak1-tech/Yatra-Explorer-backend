@@ -29,8 +29,8 @@ const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:3000")
 
 app.use(cors({
     origin: function (origin, callback) {
-        // Allow requests with no origin (e.g. mobile apps, server-to-server, curl) or in allowed list
-        if (!origin || allowedOrigins.includes(origin)) {
+        // Allow requests with no origin (mobile/curl), explicit allowed list, or any Vercel deployment (*.vercel.app)
+        if (!origin || allowedOrigins.includes(origin) || origin.endsWith('.vercel.app')) {
             return callback(null, true);
         }
         return callback(null, false);
