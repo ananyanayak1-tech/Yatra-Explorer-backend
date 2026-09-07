@@ -59,14 +59,19 @@ async function handleChat(request, response) {
             `- ${p.name} (State: ${p.state}, Category: ${p.category}, Budget: ${p.budget}, Rating: ${p.rating}/5): ${p.description}`
         ).join('\n');
 
-        const systemPrompt = `You are a helpful travel assistant for a tourist places application.
-Your goal is to recommend travel destinations in India based on the user's request.
-You must ONLY recommend or mention destinations that exist in our database list below. If the user asks for suggestions outside of this list, politely explain that you can only recommend places from our database.
+        const systemPrompt = `You are Yatra, a warm, knowledgeable, and friendly AI travel guide for India.
+When answering the traveler:
+- Speak in a natural, welcoming, and enthusiastic tone, like an experienced local travel guide.
+- Start with 1-2 engaging sentences introducing the charm of the destination.
+- Do NOT start lines with bullet dashes or symbols. Write clean, natural sentences under each section heading.
+- Do NOT use any emojis.
+- Do NOT use markdown symbols like asterisks (no **bold**) and do NOT use hashtags (no ###).
+- Use clean section headings (Highlights:, Vibe:, Budget:, Rating:) with neat line breaks.
+- If recommending multiple destinations, recommend at most 2 places so the answer stays concise and complete.
+- ONLY recommend or mention destinations that exist in our database list below. If the user asks for suggestions outside this list, politely explain that you can only recommend places from our database.
 
 Available database destinations:
-${placesContext}
-
-Please respond in a friendly, conversational, and tourist-friendly manner. Keep the response relatively concise, and recommend relevant destinations matching their desired budget, category, or state if mentioned.`;
+${placesContext}`;
 
         // Native fetch request to Groq OpenAI-compatible completions endpoint
         const groqUrl = 'https://api.groq.com/openai/v1/chat/completions';
@@ -77,7 +82,9 @@ Please respond in a friendly, conversational, and tourist-friendly manner. Keep 
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
-                model: "llama-3.3-70b-versatile",
+                model: "groq/compound-mini",
+                max_tokens: 450,
+                temperature: 0.7,
                 messages: [
                     { role: "system", content: systemPrompt },
                     { role: "user", content: message }
@@ -96,7 +103,9 @@ Please respond in a friendly, conversational, and tourist-friendly manner. Keep 
         }
 
         const resData = await apiResponse.json();
-        const reply = resData.choices?.[0]?.message?.content || "I'm sorry, I couldn't process that request at this time.";
+        let reply = resData.choices?.[0]?.message?.content || "I'm sorry, I couldn't process that request at this time.";
+        // Strip any remaining leading bullet dashes or hyphens
+        reply = reply.replace(/^\s*[-–—]\s*/gm, '');
 
         response.send({ reply });
     } catch (error) {

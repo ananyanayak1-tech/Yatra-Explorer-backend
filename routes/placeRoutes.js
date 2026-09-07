@@ -13,14 +13,17 @@ const {
 } = require('../controllers/placeController');
 
 
+const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { validateBody, createPlaceSchema, updatePlaceSchema } = require('../middleware/validate');
+
 router.get('/search', searchPlaces);
 router.get('/state/:state', getPlacesByState);
 router.get('/all', getAllPlacesPaginated);
-
-router.post('/', addPlace);
 router.get('/', getAllPlaces);
 router.get('/:id', getPlaceById);
-router.put('/:id', updatePlace);
-router.delete('/:id', deletePlace);
+
+router.post('/', requireAuth, requireAdmin, validateBody(createPlaceSchema), addPlace);
+router.put('/:id', requireAuth, requireAdmin, validateBody(updatePlaceSchema), updatePlace);
+router.delete('/:id', requireAuth, requireAdmin, deletePlace);
 
 module.exports = router;

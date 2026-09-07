@@ -3,6 +3,11 @@ const { getPlacesCollection } = require('../models/Place');
 const { getReviewsCollection } = require('../models/Review');
 const { getCategoriesCollection } = require('../models/Category');
 
+// Helper to escape regex special characters to prevent Regular Expression Denial of Service (ReDoS)
+function escapeRegex(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 // Helper to get average rating for a single place
 async function getAverageRatingForPlace(placeIdStr) {
     try {
@@ -49,6 +54,7 @@ async function getAverageRatingsMap() {
 async function addPlace(request, response) {
     try {
         const places = getPlacesCollection();
+        // Whitelist allowed fields from validated request.body
         const { name, state, city, image, description, bestTime, entryFee, location, category, budget, latitude, longitude } = request.body;
 
         if (!name || !state || !image || !description || !bestTime || entryFee === undefined || !category || !budget) {
@@ -67,23 +73,28 @@ async function addPlace(request, response) {
             return response.status(400).send({ message: `Invalid budget. Must be one of: ${validBudgets.join(', ')}` });
         }
 
-        await places.insertOne({
-            name,
-            state,
-            city,
-            image,
-            description,
-            bestTime,
-            entryFee: Number(entryFee),
-            location,
-            category,
-            budget,
-            latitude: (latitude !== undefined && latitude !== null && latitude !== "") ? Number(latitude) : undefined,
-            longitude: (longitude !== undefined && longitude !== null && longitude !== "") ? Number(longitude) : undefined,
-            createdAt: new Date()
-        });
+        const numLat = (latitude !== undefined && latitude !== null && latitude !== "") ? Number(latitude) : null;
+        const numLng = (longitude !== undefined && longitude !== null && longitude !== "") ? Number(longitude) : null;
 
-        response.send({ message: "Tourist Place Added Successfully" });
+        // Explicitly whitelisted document insertion
+        const placeDoc = {
+            name: String(name).trim(),
+            state: String(state).trim(),
+            city: city ? String(city).trim() : null,
+            image: String(image).trim(),
+            description: String(description).trim(),
+            bestTime: String(bestTime).trim(),
+            entryFee: Number(entryFee),
+            location: location ? String(location).trim() : null,
+            category: String(category).trim(),
+            budget: String(budget).trim(),
+            latitude: numLat,
+            longitude: numLng,
+            createdAt: new Date()
+        };
+
+        const result = await places.insertOne(placeDoc);
+        response.status(201).send({ message: "Tourist Place Added Successfully", placeId: result.insertedId });
     } catch (error) {
         response.status(500).send({ message: error.message });
     }
@@ -111,14 +122,27 @@ async function getAllPlaces(request, response) {
 async function searchPlaces(request, response) {
     try {
         const places = getPlacesCollection();
-        const keyword = request.query.name;
+        const rawKeyword = request.query.name;
 
-        if (!keyword) {
+        // If input is empty or non-string, return [] immediately without querying database
+        if (!rawKeyword || typeof rawKeyword !== 'string') {
             return response.send([]);
         }
 
+        const trimmed = rawKeyword.trim();
+        // If input contains only spaces, return [] immediately
+        if (trimmed === "") {
+            return response.send([]);
+        }
+
+        // Cap keyword length to 100 characters max
+        const capped = trimmed.slice(0, 100);
+
+        // Escape regex special characters to prevent ReDoS
+        const safeRegex = escapeRegex(capped);
+
         const data = await places.find({
-            name: { $regex: keyword, $options: "i" }
+            name: { $regex: safeRegex, $options: "i" }
         }).toArray();
 
         const ratingsMap = await getAverageRatingsMap();
@@ -155,7 +179,13 @@ async function getPlacesByState(request, response) {
 async function getPlaceById(request, response) {
     try {
         const places = getPlacesCollection();
-        const place = await places.findOne({ _id: new ObjectId(request.params.id) });
+        const { id } = request.params;
+
+        if (!ObjectId.isValid(id)) {
+            return response.status(400).send({ message: "Invalid place ID format" });
+        }
+
+        const place = await places.findOne({ _id: new ObjectId(id) });
 
         if (!place) {
             return response.status(404).send({ message: "Tourist Place Not Found" });
@@ -174,42 +204,56 @@ async function getPlaceById(request, response) {
 async function updatePlace(request, response) {
     try {
         const places = getPlacesCollection();
-        const { name, state, city, image, description, bestTime, entryFee, location, category, budget, latitude, longitude } = request.body;
+        const { id } = request.params;
 
-        if (!name || !state || !image || !description || !bestTime || entryFee === undefined || !category || !budget) {
-            return response.status(400).send({ message: "All required fields must be provided" });
+        if (!ObjectId.isValid(id)) {
+            return response.status(400).send({ message: "Invalid place ID format" });
         }
 
-        const categoriesCollection = getCategoriesCollection();
-        const existingCategories = await categoriesCollection.find().toArray();
-        const validCategories = existingCategories.map(c => c.name);
-        if (!validCategories.includes(category)) {
-            return response.status(400).send({ message: `Invalid category. Must be one of: ${validCategories.join(', ')}` });
+        const allowedFields = [
+            'name', 'state', 'city', 'image', 'description', 
+            'bestTime', 'entryFee', 'location', 'category', 'budget', 
+            'latitude', 'longitude'
+        ];
+
+        // Validate category if provided
+        if (request.body.category) {
+            const categoriesCollection = getCategoriesCollection();
+            const existingCategories = await categoriesCollection.find().toArray();
+            const validCategories = existingCategories.map(c => c.name);
+            if (!validCategories.includes(request.body.category)) {
+                return response.status(400).send({ message: `Invalid category. Must be one of: ${validCategories.join(', ')}` });
+            }
         }
 
-        const validBudgets = ["Low", "Medium", "Luxury"];
-        if (!validBudgets.includes(budget)) {
-            return response.status(400).send({ message: `Invalid budget. Must be one of: ${validBudgets.join(', ')}` });
+        // Validate budget if provided
+        if (request.body.budget) {
+            const validBudgets = ["Low", "Medium", "Luxury"];
+            if (!validBudgets.includes(request.body.budget)) {
+                return response.status(400).send({ message: `Invalid budget. Must be one of: ${validBudgets.join(', ')}` });
+            }
         }
 
-        const result = await places.updateOne(
-            { _id: new ObjectId(request.params.id) },
-            {
-                $set: {
-                    name,
-                    state,
-                    city,
-                    image,
-                    description,
-                    bestTime,
-                    entryFee: Number(entryFee),
-                    location,
-                    category,
-                    budget,
-                    latitude: (latitude !== undefined && latitude !== null && latitude !== "") ? Number(latitude) : undefined,
-                    longitude: (longitude !== undefined && longitude !== null && longitude !== "") ? Number(longitude) : undefined
+        // Whitelist only allowed fields to prevent arbitrary field injection
+        const updates = {};
+        for (const field of allowedFields) {
+            if (request.body[field] !== undefined) {
+                if (field === 'entryFee') {
+                    updates[field] = Number(request.body[field]);
+                } else if (field === 'latitude' || field === 'longitude') {
+                    updates[field] = request.body[field] !== null ? Number(request.body[field]) : null;
+                } else if (typeof request.body[field] === 'string') {
+                    updates[field] = request.body[field].trim();
+                } else {
+                    updates[field] = request.body[field];
                 }
             }
+        }
+        updates.updatedAt = new Date();
+
+        const result = await places.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: updates }
         );
 
         if (result.matchedCount === 0) {
@@ -226,7 +270,13 @@ async function updatePlace(request, response) {
 async function deletePlace(request, response) {
     try {
         const places = getPlacesCollection();
-        const result = await places.deleteOne({ _id: new ObjectId(request.params.id) });
+        const { id } = request.params;
+
+        if (!ObjectId.isValid(id)) {
+            return response.status(400).send({ message: "Invalid place ID format" });
+        }
+
+        const result = await places.deleteOne({ _id: new ObjectId(id) });
 
         if (result.deletedCount === 0) {
             return response.status(404).send({ message: "Tourist Place Not Found" });
@@ -249,11 +299,15 @@ async function getAllPlacesPaginated(request, response) {
         const skipNum = (pageNum - 1) * limitNum;
 
         const filter = {};
-        if (search) {
-            filter.$or = [
-                { name: { $regex: search, $options: 'i' } },
-                { state: { $regex: search, $options: 'i' } }
-            ];
+        if (search && typeof search === 'string') {
+            const trimmedSearch = search.trim();
+            if (trimmedSearch !== "") {
+                const safeSearch = escapeRegex(trimmedSearch.slice(0, 100));
+                filter.$or = [
+                    { name: { $regex: safeSearch, $options: 'i' } },
+                    { state: { $regex: safeSearch, $options: 'i' } }
+                ];
+            }
         }
 
         const data = await places.find(filter).skip(skipNum).limit(limitNum).toArray();

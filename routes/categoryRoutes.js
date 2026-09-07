@@ -6,7 +6,10 @@ const {
     addCategory
 } = require('../controllers/categoryController');
 
+const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { validateBody, createCategorySchema } = require('../middleware/validate');
+
 router.get('/', getCategories);
-router.post('/', addCategory);
+router.post('/', requireAuth, requireAdmin, validateBody(createCategorySchema), addCategory);
 
 module.exports = router;

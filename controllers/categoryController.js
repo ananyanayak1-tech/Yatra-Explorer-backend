@@ -1,5 +1,9 @@
 const { getCategoriesCollection } = require('../models/Category');
 
+function escapeRegex(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 // 1. Get all category names
 async function getCategories(request, response) {
     try {
@@ -27,9 +31,10 @@ async function addCategory(request, response) {
             return response.status(400).send({ message: "Category name cannot be empty" });
         }
 
-        // Case-insensitive check to avoid duplicates
+        // Case-insensitive check to avoid duplicates with escaped regex
+        const safeName = escapeRegex(trimmedName.slice(0, 50));
         const existing = await categories.findOne({
-            name: { $regex: `^${trimmedName}$`, $options: "i" }
+            name: { $regex: `^${safeName}$`, $options: "i" }
         });
 
         if (existing) {
